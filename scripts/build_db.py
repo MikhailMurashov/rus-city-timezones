@@ -7,7 +7,6 @@ Usage:
 Downloads ~206MB of data. Run this before releasing the package.
 """
 
-import io
 import os
 import pickle
 import ssl
@@ -22,7 +21,9 @@ CIS_COUNTRIES = {"RU", "UA", "BY", "KZ", "UZ", "TJ", "KG", "TM", "AZ", "AM", "GE
 CITIES_URL = "https://download.geonames.org/export/dump/cities5000.zip"
 ALT_NAMES_URL = "https://download.geonames.org/export/dump/alternateNamesV2.zip"
 
-OUTPUT_PATH = Path(__file__).parent.parent / "rus_city_timezones" / "data" / "cities.pkl"
+OUTPUT_PATH = (
+    Path(__file__).parent.parent / "rus_city_timezones" / "data" / "cities.pkl"
+)
 
 
 def _normalize(s: str) -> str:
@@ -33,6 +34,7 @@ def _make_ssl_context() -> ssl.SSLContext:
     """Return an SSL context with certifi CA bundle if available, else system default."""
     try:
         import certifi
+
         ctx = ssl.create_default_context(cafile=certifi.where())
     except ImportError:
         ctx = ssl.create_default_context()
@@ -53,7 +55,11 @@ def _download(url: str, dest_dir: str) -> str:
                 break
             fout.write(chunk)
             downloaded += len(chunk)
-            print(f"\r  {downloaded // (1024 * 1024)} MB downloaded...", end="", flush=True)
+            print(
+                f"\r  {downloaded // (1024 * 1024)} MB downloaded...",
+                end="",
+                flush=True,
+            )
     print(f"\r  Saved to {dest} ({downloaded // (1024 * 1024)} MB)")
     return dest
 
@@ -123,7 +129,9 @@ def load_ru_alt_names(txt_path: str, geoname_ids: set[str]) -> dict[str, list[st
     return alt_names
 
 
-def build_db(cities: dict[str, dict], alt_names: dict[str, list[str]]) -> dict[str, dict]:
+def build_db(
+    cities: dict[str, dict], alt_names: dict[str, list[str]]
+) -> dict[str, dict]:
     """
     Build the lookup dict. Keys are normalized names (NFC casefold).
     On conflict, keep entry with higher population.
@@ -166,6 +174,7 @@ def main() -> None:
         print(f"Saved cities.pkl ({size_kb} KB) -> {OUTPUT_PATH}")
     finally:
         import shutil
+
         shutil.rmtree(tmpdir, ignore_errors=True)
         print("Cleaned up temp directory.")
 

@@ -1,5 +1,6 @@
-import pytest
 from pathlib import Path
+
+import pytest
 
 PKL_PATH = Path(__file__).parent.parent / "rus_city_timezones" / "data" / "cities.pkl"
 

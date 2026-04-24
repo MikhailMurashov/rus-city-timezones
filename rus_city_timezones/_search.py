@@ -1,5 +1,7 @@
 import unicodedata
+
 from rapidfuzz import process
+
 from rus_city_timezones._db import _load
 
 

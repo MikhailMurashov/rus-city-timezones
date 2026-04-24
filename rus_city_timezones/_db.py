@@ -1,6 +1,6 @@
-import pickle
-import importlib.resources
 import functools
+import importlib.resources
+import pickle
 
 _ALLOWED = {("builtins", name) for name in ("dict", "str", "int")}
 
@@ -12,7 +12,11 @@ class _SafeUnpickler(pickle.Unpickler):
         return super().find_class(module, name)
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _load() -> dict:
-    with importlib.resources.files("rus_city_timezones.data").joinpath("cities.pkl").open("rb") as f:
+    with (
+        importlib.resources.files("rus_city_timezones.data")
+        .joinpath("cities.pkl")
+        .open("rb") as f
+    ):
         return _SafeUnpickler(f).load()
