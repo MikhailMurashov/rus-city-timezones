@@ -3,14 +3,18 @@ Build script: downloads GeoNames data and creates cities.pkl.
 
 Usage:
     python scripts/build_db.py
+    python scripts/build_db.py --cities-file cities1000.zip
+    python scripts/build_db.py --countries RU,BY,KZ
+    python scripts/build_db.py --cities-file allCountries.zip --countries RU
 
 Downloads ~206MB of data. Run this before releasing the package.
 """
 
+import argparse
+import json
 import os
 import pickle
 import ssl
-import tempfile
 import unicodedata
 import urllib.request
 import zipfile
@@ -18,9 +22,18 @@ from pathlib import Path
 
 CIS_COUNTRIES = {"RU", "UA", "BY", "KZ", "UZ", "TJ", "KG", "TM", "AZ", "AM", "GE", "MD"}
 
-CITIES_URL = "https://download.geonames.org/export/dump/cities5000.zip"
+# Manual timezone overrides applied after DB build.
+# Key: country code. Value: replacement IANA timezone for ALL cities of that country.
+# Reason: GeoNames data may lag behind real-world timezone changes.
+# KZ: Kazakhstan abolished regional zones in 2024, unified to Asia/Almaty (UTC+5).
+COUNTRY_TIMEZONE_OVERRIDES: dict[str, str] = {
+    "KZ": "Asia/Almaty",
+}
+
+GEONAMES_BASE_URL = "https://download.geonames.org/export/dump/"
 ALT_NAMES_URL = "https://download.geonames.org/export/dump/alternateNamesV2.zip"
 
+SCRIPTS_DIR = Path(__file__).parent
 OUTPUT_PATH = (
     Path(__file__).parent.parent / "rus_city_timezones" / "data" / "cities.pkl"
 )
@@ -44,6 +57,10 @@ def _make_ssl_context() -> ssl.SSLContext:
 def _download(url: str, dest_dir: str) -> str:
     filename = url.split("/")[-1]
     dest = os.path.join(dest_dir, filename)
+    if os.path.exists(dest):
+        size_mb = os.path.getsize(dest) // (1024 * 1024)
+        print(f"  Already exists: {dest} ({size_mb} MB), skipping download.")
+        return dest
     print(f"Downloading {url} ...")
     ctx = _make_ssl_context()
     with urllib.request.urlopen(url, context=ctx) as resp, open(dest, "wb") as fout:
@@ -72,9 +89,9 @@ def _unzip_single(zip_path: str, member_name: str, dest_dir: str) -> str:
     return dest
 
 
-def load_cities(txt_path: str) -> dict[str, dict]:
+def load_cities(txt_path: str, countries: set[str]) -> dict[str, dict]:
     """
-    Parse cities5000.txt and return dict keyed by geonameid (str).
+    Parse cities*.txt and return dict keyed by geonameid (str).
     Columns (tab-separated):
       0: geonameid, 1: name, 8: country_code, 14: population, 17: timezone
     """
@@ -85,7 +102,7 @@ def load_cities(txt_path: str) -> dict[str, dict]:
             if len(parts) < 18:
                 continue
             country = parts[8]
-            if country not in CIS_COUNTRIES:
+            if country not in countries:
                 continue
             geonameid = parts[0]
             name = parts[1]
@@ -100,7 +117,10 @@ def load_cities(txt_path: str) -> dict[str, dict]:
                 "population": population,
                 "country": country,
             }
-    print(f"  Loaded {len(cities)} CIS cities from cities5000.txt")
+    txt_name = Path(txt_path).name
+    print(
+        f"  Loaded {len(cities)} cities from {txt_name} (countries: {sorted(countries)})"
+    )
     return cities
 
 
@@ -119,6 +139,14 @@ def load_ru_alt_names(txt_path: str, geoname_ids: set[str]) -> dict[str, list[st
                 continue
             if parts[2] != "ru":
                 continue
+            # Skip names that expired before 2010
+            to_year = parts[9].strip() if len(parts) > 9 else ""
+            if to_year:
+                try:
+                    if int(to_year[:4]) < 2010:
+                        continue
+                except ValueError:
+                    pass
             gid = parts[1]
             if gid not in geoname_ids:
                 continue
@@ -138,46 +166,72 @@ def build_db(
     """
     db: dict[str, dict] = {}
 
-    def _add(key: str, entry: dict) -> None:
-        key = _normalize(key)
-        existing = db.get(key)
-        if existing is None or entry["population"] > existing["population"]:
-            db[key] = entry
+    def _add(name: str, city: dict) -> None:
+        norm = _normalize(name)
+        existing = db.get(norm)
+        if existing is None or city["population"] > existing["population"]:
+            db[norm] = city
 
-    for gid, entry in cities.items():
-        _add(entry["name"], entry)
-        for alt in alt_names.get(gid, []):
-            _add(alt, entry)
+    for gid, city_entry in cities.items():
+        _add(city_entry["name"], city_entry)
+        for alt_name in alt_names.get(gid, []):
+            _add(alt_name, city_entry)
+
+    # Apply manual overrides: region takes precedence over country.
+    for norm_key in db:
+        entry = db[norm_key]
+        country = entry["country"]
+        if country in COUNTRY_TIMEZONE_OVERRIDES:
+            db[norm_key] = {**entry, "timezone": COUNTRY_TIMEZONE_OVERRIDES[country]}
 
     return db
 
 
-def main() -> None:
-    tmpdir = tempfile.mkdtemp(prefix="geonames_")
-    try:
-        cities_zip = _download(CITIES_URL, tmpdir)
-        cities_txt = _unzip_single(cities_zip, "cities5000.txt", tmpdir)
+def main(cities_file: str, countries: list[str] | None = None) -> None:
+    countries = countries or CIS_COUNTRIES
+    cities_zip_name = cities_file
+    cities_url = GEONAMES_BASE_URL + cities_zip_name
+    cities_txt_name = cities_zip_name.replace(".zip", ".txt")
 
-        alt_zip = _download(ALT_NAMES_URL, tmpdir)
-        alt_txt = _unzip_single(alt_zip, "alternateNamesV2.txt", tmpdir)
+    download_dir = str(SCRIPTS_DIR)
+    cities_zip = _download(cities_url, download_dir)
+    cities_txt = _unzip_single(cities_zip, cities_txt_name, download_dir)
 
-        cities = load_cities(cities_txt)
-        alt_names = load_ru_alt_names(alt_txt, set(cities.keys()))
+    alt_zip = _download(ALT_NAMES_URL, download_dir)
+    alt_txt = _unzip_single(alt_zip, "alternateNamesV2.txt", download_dir)
 
-        db = build_db(cities, alt_names)
-        print(f"  DB has {len(db)} entries (names + alt_names)")
+    cities = load_cities(cities_txt, countries)
+    alt_names = load_ru_alt_names(alt_txt, set(cities.keys()))
 
-        OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with open(OUTPUT_PATH, "wb") as f:
-            pickle.dump(db, f, protocol=pickle.HIGHEST_PROTOCOL)
-        size_kb = OUTPUT_PATH.stat().st_size // 1024
-        print(f"Saved cities.pkl ({size_kb} KB) -> {OUTPUT_PATH}")
-    finally:
-        import shutil
+    db = build_db(cities, alt_names)
+    print(f"  DB has {len(db)} entries (names + alt_names)")
 
-        shutil.rmtree(tmpdir, ignore_errors=True)
-        print("Cleaned up temp directory.")
+    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with open(OUTPUT_PATH, "wb") as f:
+        pickle.dump(db, f, protocol=pickle.HIGHEST_PROTOCOL)
+    size_kb = OUTPUT_PATH.stat().st_size // 1024
+    print(f"Saved cities.pkl ({size_kb} KB) -> {OUTPUT_PATH}")
+
+    json_path = OUTPUT_PATH.with_suffix(".json")
+    with open(json_path, "w", encoding="utf-8") as f:
+        json.dump(db, f, ensure_ascii=False, indent=2)
+    json_kb = json_path.stat().st_size // 1024
+    print(f"Saved cities.json ({json_kb} KB) -> {json_path}")
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description="Build cities.pkl from GeoNames data.")
+    parser.add_argument(
+        "--cities-file",
+        default="cities5000.zip",
+        help="GeoNames cities archive name (default: cities5000.zip).",
+    )
+    parser.add_argument(
+        "--countries",
+        default=None,
+        help="Comma-separated ISO country codes (default: CIS_COUNTRIES). "
+        "Example: --countries RU,BY,KZ",
+    )
+    args = parser.parse_args()
+
+    main(args.cities_file, args.countries)
