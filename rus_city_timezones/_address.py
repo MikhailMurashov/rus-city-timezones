@@ -3,25 +3,42 @@ import re
 from rus_city_timezones._search import find_timezone
 
 _CITY_PATTERNS = [
-    re.compile(r"г\.\s*([А-ЯЁа-яё][А-ЯЁа-яё\s\-]+?)(?=[,\d]|$)"),
-    re.compile(r"город\s+([А-ЯЁа-яё][А-ЯЁа-яё\s\-]+?)(?=[,\d]|$)"),
+    # "г." / "г " before city name — lookbehind prevents matching "г" inside words.
+    # Lookahead stops at comma, digit, end-of-string, or street abbreviation/full form.
+    re.compile(
+        r"(?<![А-ЯЁа-яё])г(?:\.\s*|\s+)([А-ЯЁа-яё][А-ЯЁа-яё\s\-]+?)(?=[,\d]|\s+(?:улица|ул|проспект|пр-т|пр-кт|пр|переулок|пер|площадь|пл|бульвар|бул|набережная|наб|шоссе|ш|д|кв|стр|к)\.?(?:\s|,|$)|$)"
+    ),
+    re.compile(
+        r"город\s+([А-ЯЁа-яё][А-ЯЁа-яё\s\-]+?)(?=[,\d]|\s+(?:улица|ул|проспект|пр-т|пр-кт|пр|переулок|пер|площадь|пл|бульвар|бул|набережная|наб|шоссе|ш|д|кв|стр|к)\.?(?:\s|,|$)|$)"
+    ),
+    # City name BEFORE marker: "Уфа г." / "Нижний Новгород г"
+    re.compile(
+        r"([А-ЯЁа-яё][А-ЯЁа-яё\-]+(?:\s+[А-ЯЁа-яё][А-ЯЁа-яё\-]+)?)\s+г\.?(?=\s*[,\s]|\s*$)"
+    ),
 ]
 
 # Tokens that are definitely not city names
 _NOISE = re.compile(
-    r"\b(ул\.?|пр\.?|пер\.?|д\.?|кв\.?|стр\.?|к\.?|область|обл\.?|край|район|р-н|респ\.?|АО|автономный|\d{6}|\d+)\b",
+    r"\b(улица|ул\.?|проспект|пр-т|пр-кт|пр\.?|переулок|пер\.?|площадь|пл\.?|бульвар|бул\.?|набережная|наб\.?|шоссе|ш\.?|д\.?|кв\.?|стр\.?|к\.?|область|обл\.?|край|район|р-н|респ\.?|АО|автономный|\d{6}|\d+)\b",
+    re.IGNORECASE,
+)
+
+# Segments that describe an administrative region, not a city.
+# Skipped in fallback to avoid fuzzy-matching oblast adjectives to city names.
+_REGION_SEGMENT = re.compile(
+    r"\b(край|область|обл|округ|республик|район|р-н|федерац)\b",
     re.IGNORECASE,
 )
 
 # Tokens that look like street/address noise (abbreviations with dots or pure digits)
 _STREET_TOKEN = re.compile(
-    r"^(ул|пр|пер|д|кв|стр|к|обл|респ|р-н|АО|г)\.$|^\d+$",
+    r"^(улица|ул|проспект|пр-т|пр-кт|пр|переулок|пер|площадь|пл|бульвар|бул|набережная|наб|шоссе|ш|д|кв|стр|к|обл|респ|р-н|АО|г)\.$|^\d+$",
     re.IGNORECASE,
 )
 
 # Split by comma only (not whitespace) to keep multi-word city names intact.
 _STREET_PREFIX = re.compile(
-    r"^\s*(ул|пр|пер|пл|бул|наб|ш|пр-т|пр-кт|ш)\s*\.?\s+",
+    r"^\s*(улица|ул|проспект|пр-т|пр-кт|пр|переулок|пер|площадь|пл|бульвар|бул|набережная|наб|шоссе|ш)\s*\.?\s+",
     re.IGNORECASE,
 )
 
@@ -49,6 +66,9 @@ def extract_city(address: str) -> str | None:
         # Skip segments that start with a street-type marker (ул., пр., etc.)
         if _STREET_PREFIX.match(seg):
             continue
+        # Skip administrative region descriptors — they fuzzy-match wrong cities.
+        if _REGION_SEGMENT.search(seg):
+            continue
         # Remove noise abbreviations and numbers from the segment
         cleaned = _clean(seg).strip(" -")
         # Skip empty, very short, or pure-number fragments
@@ -60,7 +80,7 @@ def extract_city(address: str) -> str | None:
         # Only try segments that are plausible Cyrillic city names
         if not re.search(r"[А-ЯЁа-яё]{4,}", cleaned):
             continue
-        tz = find_timezone(cleaned)
+        tz = find_timezone(cleaned, exact_only=True)
         if tz:
             return cleaned
     return None
