@@ -29,15 +29,31 @@ get_timezone_from_address("ул. Ленина 5, Новосибирск, 630001"
 # "Asia/Novosibirsk"
 ```
 
+## Accuracy
+
+Validated on 64 924 real Russian delivery addresses:
+
+| Metric | Value |
+|--------|-------|
+| Exact match | 65.4% |
+| Correct UTC offset (same zone or equivalent offset) | 80.8% |
+| Coverage (address resolved to any timezone) | 87.8% |
+| Not found | 12.2% |
+| Mismatch | 7.0% |
+
+Throughput: ~19 500 addresses/s, median latency 0.01 ms.
+
 ## How it works
 
 - `get_timezone(city)` — normalises the input (Unicode NFC + casefold), then
   tries an exact dict lookup. If that fails, it falls back to
   [rapidfuzz](https://github.com/maxbachmann/RapidFuzz) fuzzy matching with a
-  score cutoff of 80.
+  score cutoff of 85.
 - `get_timezone_from_address(address)` — extracts the city name from a
-  free-form Russian address string using regex patterns (`г.`, `город`), then
-  calls `get_timezone`.
+  free-form Russian address string using regex patterns (`г.`, `город`, `г `),
+  then falls back to scanning comma-separated segments and individual words
+  (picking the candidate with the highest population). Calls `get_timezone`
+  on the extracted name.
 
 ## Building the database
 
