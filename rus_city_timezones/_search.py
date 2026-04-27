@@ -24,10 +24,6 @@ def find_city_entry(city: str, exact_only: bool = False) -> dict | None:
     return None
 
 
-def find_timezone(
-    city: str, exact_only: bool = False, min_population: int = 0
-) -> str | None:
+def find_timezone(city: str, exact_only: bool = False) -> str | None:
     entry = find_city_entry(city, exact_only=exact_only)
-    if entry and entry.get("population", 0) >= min_population:
-        return entry["timezone"]
-    return None
+    return entry["timezone"] if entry else None
